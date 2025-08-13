@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Circle Drawing Tool</title>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #222;
+            color: white;
+            overflow: hidden;
+        }
+        #controls {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 8px;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            z-index: 10;
+            box-sizing: border-box;
+        }
+        input, button {
+            padding: 6px 10px;
+            border: none;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        input[type="file"] {
+            background: transparent;
+            color: white;
+        }
+        input[type="text"] {
+            flex: 1;
+        }
+        button {
+            background: #28a745;
+            color: white;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #218838;
+        }
+        canvas {
+            display: block;
+            position: absolute;
+            top: 48px;
+            left: 0;
+        }
+    </style>
+</head>
+<body>
+<div id="controls">
+    <label for="coords"></label><input type="text" id="coords" placeholder="Enter coordinates: x1,y1 x2,y2 ..." />
+    <label for="base64"></label><input type="text" id="base64" placeholder="Paste Base64 image (optional)" />
+    <input type="file" id="fileInput" accept="image/*" />
+    <button id="drawBtn">Draw</button>
+</div>
+<canvas id="canvas"></canvas>
+<script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const coordsInput = document.getElementById("coords");
+    const base64Input = document.getElementById("base64");
+    const fileInput = document.getElementById("fileInput");
+    const drawBtn = document.getElementById("drawBtn");
+
+    let image = null;
+    let scale = 1;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight - 48;
+    }
+
+    function calculateScale(coords) {
+        if (image) {
+            const scaleX = canvas.width / image.width;
+            const scaleY = canvas.height / image.height;
+            scale = Math.min(scaleX, scaleY);
+
+            offsetX = (canvas.width - image.width * scale) / 2;
+            offsetY = (canvas.height - image.height * scale) / 2;
+        } else if (coords && coords.length > 0) {
+            const xs = coords.map(c => c[0]);
+            const ys = coords.map(c => c[1]);
+            const minX = Math.min(...xs);
+            const maxX = Math.max(...xs);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+
+            const coordWidth = maxX - minX;
+            const coordHeight = maxY - minY;
+
+            if (coordWidth > 0 && coordHeight > 0) {
+                const scaleX = (canvas.width * 0.8) / coordWidth;
+                const scaleY = (canvas.height * 0.8) / coordHeight;
+                scale = Math.min(scaleX, scaleY);
+
+                offsetX = (canvas.width - coordWidth * scale) / 2 - minX * scale;
+                offsetY = (canvas.height - coordHeight * scale) / 2 - minY * scale;
+            }
+        } else {
+            scale = 1;
+            offsetX = 0;
+            offsetY = 0;
+        }
+    }
+
+    function drawCircle(coords) {
+        console.log("drawCircle called with:", coords);
+
+        calculateScale(coords);
+
+        console.log("Scale:", scale, "OffsetX:", offsetX, "OffsetY:", offsetY);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (image) {
+            ctx.drawImage(image, offsetX, offsetY, image.width * scale, image.height * scale);
+            console.log("Drew image");
+        } else {
+            ctx.fillStyle = "#333";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            console.log("Drew background");
+        }
+
+        if (coords && coords.length > 0) {
+            console.log("Drawing coordinates...");
+
+            // Сортируем точки для создания замкнутого контура без пересечений
+            const sortedCoords = sortPointsForClosedLoop(coords);
+            console.log("Sorted coords:", sortedCoords);
+
+            ctx.beginPath();
+            for (let i = 0; i < sortedCoords.length; i++) {
+                const x = sortedCoords[i][0] * scale + offsetX;
+                const y = sortedCoords[i][1] * scale + offsetY;
+
+                console.log(`Point ${i}: original(${sortedCoords[i][0]}, ${sortedCoords[i][1]}) -> scaled(${x}, ${y})`);
+
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            ctx.closePath();
+            ctx.strokeStyle = "#ff0000";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Добавляем точки для лучшей видимости
+            ctx.fillStyle = "#ff0000";
+            for (let i = 0; i < sortedCoords.length; i++) {
+                const x = sortedCoords[i][0] * scale + offsetX;
+                const y = sortedCoords[i][1] * scale + offsetY;
+                ctx.beginPath();
+                ctx.arc(x, y, 3, 0, 2 * Math.PI);
+                ctx.fill();
+            }
+
+            console.log("Finished drawing coordinates");
+        } else {
+            console.log("No coordinates to draw");
+        }
+    }
+
+    function sortPointsForClosedLoop(points) {
+        if (points.length <= 3) return points;
+
+        // Находим центр всех точек
+        const centerX = points.reduce((sum, p) => sum + p[0], 0) / points.length;
+        const centerY = points.reduce((sum, p) => sum + p[1], 0) / points.length;
+
+        // Сортируем точки по углу относительно центра
+        return points.slice().sort((a, b) => {
+            const angleA = Math.atan2(a[1] - centerY, a[0] - centerX);
+            const angleB = Math.atan2(b[1] - centerY, b[0] - centerX);
+            return angleA - angleB;
+        });
+    }
+
+    drawBtn.addEventListener("click", () => {
+        const coordsText = coordsInput.value.trim();
+        if (!coordsText) return alert("Enter coordinates");
+
+        console.log("Input text:", coordsText);
+
+        let coords;
+
+        // Проверяем если это JSON формат
+        if (coordsText.startsWith('[') && coordsText.endsWith(']')) {
+            try {
+                const jsonCoords = JSON.parse(coordsText);
+                coords = jsonCoords.map(point => [point.x, point.y]);
+                console.log("Parsed as JSON");
+            } catch (e) {
+                return alert("Invalid JSON format");
+            }
+        } else {
+            // Обычный текстовый формат "x1,y1 x2,y2"
+            coords = coordsText.split(" ").map(pair => {
+                const [x, y] = pair.split(",").map(Number);
+                return [x, y];
+            });
+            console.log("Parsed as text");
+        }
+
+        console.log("Parsed coords:", coords);
+        console.log("Canvas size:", canvas.width, canvas.height);
+
+        drawCircle(coords);
+    });
+
+    fileInput.addEventListener("change", e => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+            loadImage(reader.result);
+        };
+        reader.readAsDataURL(file);
+    });
+
+    base64Input.addEventListener("input", () => {
+        const base64 = base64Input.value.trim();
+        if (base64 && (base64.startsWith('data:image/') || base64.startsWith('http'))) {
+            loadImage(base64);
+        }
+    });
+
+    function loadImage(src) {
+        image = new Image();
+        image.onload = () => {
+            resizeCanvas();
+            const coordsText = coordsInput.value.trim();
+            if (coordsText) {
+                let coords;
+
+                if (coordsText.startsWith('[') && coordsText.endsWith(']')) {
+                    try {
+                        const jsonCoords = JSON.parse(coordsText);
+                        coords = jsonCoords.map(point => [point.x, point.y]);
+                    } catch (e) {
+                        coords = [];
+                    }
+                } else {
+                    coords = coordsText.split(" ").map(pair => {
+                        const [x, y] = pair.split(",").map(Number);
+                        return [x, y];
+                    });
+                }
+
+                drawCircle(coords);
+            } else {
+                drawCircle([]);
+            }
+        };
+        image.src = src;
+    }
+
+    window.addEventListener("resize", () => {
+        resizeCanvas();
+        const coordsText = coordsInput.value.trim();
+        if (coordsText) {
+            let coords;
+
+            if (coordsText.startsWith('[') && coordsText.endsWith(']')) {
+                try {
+                    const jsonCoords = JSON.parse(coordsText);
+                    coords = jsonCoords.map(point => [point.x, point.y]);
+                } catch (e) {
+                    coords = [];
+                }
+            } else {
+                coords = coordsText.split(" ").map(pair => {
+                    const [x, y] = pair.split(",").map(Number);
+                    return [x, y];
+                });
+            }
+
+            drawCircle(coords);
+        } else if (image) {
+            drawCircle([]);
+        }
+    });
+
+    resizeCanvas();
+</script>
+</body>
+</html>
